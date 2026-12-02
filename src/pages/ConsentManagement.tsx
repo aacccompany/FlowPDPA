@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CheckCircle2,
@@ -80,6 +80,8 @@ export default function ConsentManagement() {
   const [createStep, setCreateStep] = useState<"choice" | "editor">("choice");
   const [templates, setTemplates] = useState<DocumentTemplate[]>([]);
   const [editorOptionsLoaded, setEditorOptionsLoaded] = useState(false);
+  const [editorOptionsLoading, setEditorOptionsLoading] = useState(false);
+  const editorOptionsPromiseRef = useRef<Promise<void> | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [error, setError] = useState("");
   const [withdrawTarget, setWithdrawTarget] = useState<ConsentRecord | null>(null);
@@ -121,28 +123,48 @@ export default function ConsentManagement() {
     loadRecords(1, "", "");
   }, []);
 
-  const loadEditorOptions = async (preferredTemplateId = "") => {
-    if (editorOptionsLoaded) return;
-    const [policiesResponse, templatesResponse] = await Promise.all([
-      api.policies.list(),
-      api.templates.list(),
-    ]);
-    if (policiesResponse.success && policiesResponse.data)
-      setPolicies(policiesResponse.data);
-    if (templatesResponse.success && templatesResponse.data) {
-      setTemplates(templatesResponse.data);
-      const lastUsed =
-        preferredTemplateId ||
-        window.localStorage.getItem("flowpdpa:last-consent-template") ||
-        "";
-      setSelectedTemplateId(
-        templatesResponse.data.some((item) => item.id === lastUsed)
-          ? lastUsed
-          : templatesResponse.data[0]?.id || "",
-      );
-    }
-    setEditorOptionsLoaded(true);
+  const loadEditorOptions = (preferredTemplateId = "") => {
+    if (editorOptionsLoaded) return Promise.resolve();
+    if (editorOptionsPromiseRef.current) return editorOptionsPromiseRef.current;
+
+    setEditorOptionsLoading(true);
+    const request = Promise.all([api.policies.list(), api.templates.list()])
+      .then(([policiesResponse, templatesResponse]) => {
+        if (policiesResponse.success && policiesResponse.data) {
+          setPolicies(policiesResponse.data);
+        } else {
+          setError(policiesResponse.error?.message || "ไม่สามารถโหลดรายการนโยบายได้");
+        }
+        if (templatesResponse.success && templatesResponse.data) {
+          setTemplates(templatesResponse.data);
+          const lastUsed =
+            preferredTemplateId ||
+            window.localStorage.getItem("flowpdpa:last-consent-template") ||
+            "";
+          setSelectedTemplateId(
+            templatesResponse.data.some((item) => item.id === lastUsed)
+              ? lastUsed
+              : templatesResponse.data[0]?.id || "",
+          );
+        }
+        setEditorOptionsLoaded(
+          Boolean(policiesResponse.success && templatesResponse.success),
+        );
+      })
+      .finally(() => {
+        setEditorOptionsLoading(false);
+        editorOptionsPromiseRef.current = null;
+      });
+    editorOptionsPromiseRef.current = request;
+    return request;
   };
+
+  useEffect(() => {
+    // Warm editor-only data after the page becomes interactive. Opening the
+    // modal reuses this same request instead of starting another waterfall.
+    const timer = window.setTimeout(() => void loadEditorOptions(), 400);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const create = async () => {
     setError("");
@@ -213,7 +235,9 @@ export default function ConsentManagement() {
     setCreateStep("editor");
     setCreating(true);
     setError("");
-    void loadEditorOptions(form.templateId || "");
+    void loadEditorOptions(form.templateId || "").then(() => {
+      if (form.templateId) setSelectedTemplateId(form.templateId);
+    });
   };
   const toggleForm = async (form: ConsentForm) => {
     const response = await api.consents.updateForm(form.id, {
@@ -803,7 +827,9 @@ export default function ConsentManagement() {
                   >
                     ใช้เทมเพลตนี้
                   </button>
-                  {templates.length === 0 && (
+                  {editorOptionsLoading ? (
+                    <p className="mt-2 text-xs text-gray-500">กำลังโหลดเทมเพลต...</p>
+                  ) : templates.length === 0 && (
                     <p className="mt-2 text-xs text-amber-700">
                       ยังไม่มีเทมเพลตจากผู้ดูแลระบบ กรุณาสร้างแบบฟอร์มใหม่
                     </p>
@@ -818,6 +844,13 @@ export default function ConsentManagement() {
                     เลือกได้หลายนโยบาย แต่นโยบายแต่ละฉบับใช้ได้กับแบบฟอร์มเดียวเท่านั้น
                   </p>
                   <div className="mt-2 max-h-48 space-y-2 overflow-y-auto border bg-gray-50 p-3">
+                    {editorOptionsLoading ? (
+                      <div className="space-y-2" aria-label="กำลังโหลดรายการนโยบาย">
+                        {[0, 1, 2].map((item) => (
+                          <div key={item} className="h-12 animate-pulse rounded bg-gray-200" />
+                        ))}
+                      </div>
+                    ) : null}
                     {policies.map((policy) => {
                       const alreadyUsed = forms.some(
                         (form) =>
@@ -859,7 +892,7 @@ export default function ConsentManagement() {
                       );
                     })}
                   </div>
-                  {policies.length === 0 ? (
+                  {!editorOptionsLoading && policies.length === 0 ? (
                     <span className="mt-2 block text-xs font-normal text-amber-700">
                       ยังไม่มีนโยบายในบัญชี กรุณาสร้างนโยบายก่อน
                     </span>

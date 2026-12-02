@@ -1179,7 +1179,7 @@ type MerchantActivitySnapshot = {
   usage: ConsentUsage | null;
 };
 
-const MERCHANT_ACTIVITY_CACHE_TTL_MS = 10 * 60 * 1000;
+const MERCHANT_ACTIVITY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const merchantActivityCacheKey = (email?: string) =>
   `flowpdpa:merchant-activity:v3:${email || "anonymous"}`;
 
@@ -1234,9 +1234,8 @@ const loadMerchantActivitySnapshot = (
   const request = Promise.all([
     api.policies.listAllActivityLogs(),
     api.consents.listActivityLogs(),
-    api.consents.listRecords({ page: 1, limit: 1 }),
   ])
-    .then(([policyResponse, consentResponse, recordsResponse]) => {
+    .then(([policyResponse, consentResponse]) => {
       if (!policyResponse.success || !policyResponse.data) {
         throw new Error(
           policyResponse.error?.message || "ไม่สามารถโหลดบันทึกกิจกรรมได้",
@@ -1268,10 +1267,7 @@ const loadMerchantActivitySnapshot = (
           (a, b) =>
             new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
         ),
-        usage:
-          recordsResponse.success && recordsResponse.data
-            ? recordsResponse.data.usage
-            : cached?.usage ?? null,
+        usage: cached?.usage ?? null,
       };
       writeMerchantActivitySnapshot(email, snapshot.logs, snapshot.usage);
       return snapshot;
@@ -1651,6 +1647,17 @@ function ActivityLogsView() {
         setConsentUsage(snapshot.usage);
         setLogs(snapshot.logs);
         setError("");
+        // Quota is supplementary UI. Load it after the activity table so a
+        // slower billing query cannot keep the whole page in skeleton state.
+        void api.consents.listRecords({ page: 1, limit: 1 }).then((response) => {
+          if (!active || !response.success || !response.data) return;
+          setConsentUsage(response.data.usage);
+          writeMerchantActivitySnapshot(
+            user?.email,
+            snapshot.logs,
+            response.data.usage,
+          );
+        });
       })
       .catch((requestError: unknown) => {
         if (!active) return;
@@ -1790,7 +1797,7 @@ function ActivityLogsView() {
         </div>
       ) : null}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 sm:max-w-sm">
+        <div className="relative w-full shrink-0 sm:w-64 lg:w-72">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
           <input
             value={query}
@@ -2089,9 +2096,11 @@ function MerchantBillingView() {
     void api.billing.verifyCheckout(sessionId).then(async (verification) => {
       if (!active) return;
       if (!verification.success || !verification.data?.active) {
-        setError(verification.error?.message ?? "ยังไม่สามารถยืนยันการชำระเงินได้");
+        setError("ไม่พบรายการชำระเงินนี้ กรุณาเริ่มทำรายการใหม่จากหน้าแพ็กเกจ");
         setLoading(false);
         setUpgrading(false);
+        setPurchasingAddon(null);
+        setSearchParams({ view: "billing" }, { replace: true });
         return;
       }
       const refreshed = await api.billing.history();
@@ -2171,7 +2180,7 @@ function MerchantBillingView() {
     const response = await api.billing.createPortalSession();
     setOpeningBillingPortal(false);
     if (!response.success || !response.data?.portalUrl) {
-      setError(response.error?.message ?? "ไม่สามารถเปิดหน้าจัดการการชำระเงินได้");
+      setError("ไม่สามารถเปิดหน้าจัดการการชำระเงินได้ กรุณาลองอีกครั้ง");
       return;
     }
     window.location.assign(response.data.portalUrl);
@@ -3186,6 +3195,16 @@ export default function Dashboard() {
                     className="merchant-pill"
                     data-active={activeView === key}
                     aria-current={activeView === key ? "page" : undefined}
+                    onMouseEnter={() => {
+                      if (key === "activity") {
+                        void loadMerchantActivitySnapshot(sessionUser?.email);
+                      }
+                    }}
+                    onFocus={() => {
+                      if (key === "activity") {
+                        void loadMerchantActivitySnapshot(sessionUser?.email);
+                      }
+                    }}
                     onClick={() => setActiveView(key)}
                   >
                     <Icon className="w-4 h-4" />
