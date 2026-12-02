@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useId, useRef } from "react";
 import { useTheme } from "@/hooks/useTheme";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Link, useNavigate } from "react-router-dom";
@@ -101,7 +101,6 @@ interface FormData {
   thirdParties: string[];
   // Step 5
   language: string;
-  dpoEmail: string;
   retentionPeriod: string;
   exportFormat: string[];
 }
@@ -233,7 +232,6 @@ const validationFieldLabels: Record<string, string> = {
   contactPhone: "เบอร์โทรศัพท์",
   ownerIdCard: "เลขบัตรประชาชน",
   companyRegNumber: "เลขทะเบียนนิติบุคคล",
-  dpoEmail: "อีเมล DPO",
   websiteName: "ชื่อเว็บไซต์",
   ownerFullName: "ชื่อ-นามสกุล",
   companyName: "ชื่อบริษัท / องค์กร",
@@ -259,6 +257,7 @@ function FormField({
   type = "text",
   placeholder = "",
   required = false,
+  error = "",
 }: {
   label: string;
   value: string;
@@ -266,7 +265,9 @@ function FormField({
   type?: string;
   placeholder?: string;
   required?: boolean;
+  error?: string;
 }) {
+  const errorId = useId();
   return (
     <div>
       <label className="block text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
@@ -280,10 +281,18 @@ function FormField({
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
-        className={inputCls}
-        onFocus={onInputFocus}
-        onBlur={onInputBlur}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? errorId : undefined}
+        className={`${inputCls} ${error ? "border-red-500 bg-red-50/40 text-red-900" : ""}`}
+        onFocus={error ? (event) => { event.currentTarget.style.borderColor = "#ef4444"; } : onInputFocus}
+        onBlur={error ? (event) => { event.currentTarget.style.borderColor = "#ef4444"; } : onInputBlur}
       />
+      {error ? (
+        <p id={errorId} role="alert" className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-600">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -767,6 +776,9 @@ function Step2({
   onCancelCreation: () => void;
 }) {
   const isPerson = data.ownerType === "person";
+  const ownerIdError = data.ownerIdCard.length === 13 && !isValidThaiNationalId(data.ownerIdCard)
+    ? "เลขบัตรประชาชนไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง"
+    : "";
   const [rdState, setRdState] = useState<
     "idle" | "loading" | "found" | "error"
   >("idle");
@@ -1098,12 +1110,15 @@ function Step2({
                     }
                     placeholder="กรอกตัวเลข 13 หลัก"
                     required
+                    error={ownerIdError}
                   />
                   <p
                     className="mt-1.5 text-xs"
                     style={{
                       color:
-                        data.ownerIdCard.length === 13
+                        ownerIdError
+                          ? "#dc2626"
+                          : data.ownerIdCard.length === 13
                           ? "var(--green)"
                           : "#9ca3af",
                     }}
@@ -1381,7 +1396,7 @@ function Step2({
               </div>
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
-                  เบอร์โทรศัพท์ไทย
+                  เบอร์โทรศัพท์
                 </label>
                 <input
                   type="tel"
@@ -1635,40 +1650,6 @@ function Step5({
           </p>
         </div>
 
-        <HelpNote title="DPO คืออะไร">
-          <p>
-            <strong>DPO</strong> คือผู้ที่เจ้าของข้อมูลติดต่อเพื่อสอบถามหรือใช้สิทธิเกี่ยวกับข้อมูลของตน
-            ควรใช้อีเมลที่ตรวจสอบสม่ำเสมอ
-          </p>
-        </HelpNote>
-        {/* DPO email */}
-        <div>
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
-              อีเมลเจ้าหน้าที่คุ้มครองข้อมูล (DPO){" "}
-              <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="email"
-              required
-              placeholder="dpo@company.com"
-              value={data.dpoEmail}
-              onChange={(e) => setData({ dpoEmail: e.target.value })}
-              aria-invalid={
-                Boolean(data.dpoEmail) && !isValidEmail(data.dpoEmail)
-              }
-              className="w-full border border-gray-200 rounded-lg px-4 py-3 text-sm text-gray-800 focus:outline-none transition-colors"
-              onFocus={(e) =>
-                (e.currentTarget.style.borderColor = "var(--green)")
-              }
-              onBlur={(e) => (e.currentTarget.style.borderColor = "#e5e7eb")}
-            />
-            <p className="text-xs text-gray-400 mt-1">
-              จำเป็นต้องระบุอีเมล DPO ที่ถูกต้อง
-            </p>
-          </div>
-
-        </div>
       </div>
     </div>
   );
@@ -1739,7 +1720,6 @@ function Step6({ data }: { data: FormData }) {
           <ReviewRow label="URL" value={data.websiteUrl} />
           <ReviewRow label="อีเมลติดต่อ" value={data.contactEmail} />
           <ReviewRow label="เบอร์โทรศัพท์" value={data.contactPhone || "-"} />
-          <ReviewRow label="อีเมล DPO" value={data.dpoEmail} />
         </div>
 
         <div className="bg-white rounded-xl border border-gray-100 px-6 py-2">
@@ -2030,7 +2010,6 @@ const initialData: FormData = {
   purposes: [],
   thirdParties: [],
   language: "both",
-  dpoEmail: "",
   retentionPeriod: "เท่าที่จำเป็นตามวัตถุประสงค์ที่ระบุ",
   exportFormat: ["PDF", "Word (.docx)", "HTML Embed"],
 };
@@ -2161,8 +2140,7 @@ export default function CreatePolicy() {
     }
     if (step === 3) return data.dataTypes.length > 0;
     if (step === 4) return data.purposes.length > 0;
-    if (step === 5)
-      return data.language !== "" && isValidEmail(data.dpoEmail);
+    if (step === 5) return data.language !== "";
     return true;
   };
 
@@ -2197,7 +2175,6 @@ export default function CreatePolicy() {
     if (step === 4) return "เลือกวัตถุประสงค์อย่างน้อย 1 รายการ";
     if (step === 5) {
       if (!data.language) return "เลือกภาษาของนโยบาย";
-      if (!isValidEmail(data.dpoEmail)) return "กรอกอีเมลเจ้าหน้าที่คุ้มครองข้อมูล (DPO) ให้ถูกต้อง";
       return "";
     }
     return "";
@@ -2227,13 +2204,6 @@ export default function CreatePolicy() {
     ) {
       setGenerating(false);
       setGenerationError("เลขบัตรประชาชนไม่ถูกต้อง กรุณาตรวจสอบเลขทั้ง 13 หลัก");
-      return;
-    }
-    if (!isValidEmail(sourceData.dpoEmail)) {
-      setGenerating(false);
-      setGenerationError(
-        "กรุณากรอกอีเมล DPO ที่ถูกต้อง",
-      );
       return;
     }
     const payload: PolicyQuestionnaire = {
@@ -2434,7 +2404,12 @@ export default function CreatePolicy() {
               {step === 5 && <Step5 data={data} setData={setData} />}
               {step === 6 && <Step6 data={data} />}
               {/* Navigation */}
-              {step < steps.length && !canProceed() && (
+              {step < steps.length && !canProceed() && !(
+                step === 2 &&
+                data.ownerType === "person" &&
+                data.ownerIdCard.length === 13 &&
+                !isValidThaiNationalId(data.ownerIdCard)
+              ) && (
                 <p
                   role="status"
                   className="mt-6 flex items-center gap-2 text-sm text-gray-600"

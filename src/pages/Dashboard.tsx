@@ -55,6 +55,7 @@ import type {
 import { useAuth } from "@/contexts/AuthContext";
 import { api, API_ENDPOINTS, peekApiCache } from "@/services/api";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ExportRowsMenu } from "@/components/admin/ExportRowsMenu";
 import "./Dashboard.css";
 const ConsentManagement = lazy(() => import("./ConsentManagement"));
 const DocumentTemplates = lazy(() => import("./DocumentTemplates"));
@@ -76,43 +77,6 @@ const langDisplay: Record<string, string> = {
   en: "EN",
   both: "TH + EN",
 };
-
-function useMerchantPolicies() {
-  const [policies, setPolicies] = useState<SavedPolicy[]>(
-    () => peekApiCache<SavedPolicy[]>(API_ENDPOINTS.policies.root)?.data ?? [],
-  );
-  const [loading, setLoading] = useState(
-    () => !peekApiCache<SavedPolicy[]>(API_ENDPOINTS.policies.root)?.success,
-  );
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    void api.policies.list().then((response) => {
-      if (!active) return;
-      if (response.success && response.data) {
-        setPolicies(response.data);
-        setError("");
-      } else {
-        // Keep what we already had: a failed load must not look like "no policies".
-        setError(response.error?.message || "โหลดรายการนโยบายไม่สำเร็จ");
-      }
-      setLoading(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
-
-  const reload = useCallback(() => {
-    setError("");
-    setLoading(true);
-    setAttempt((value) => value + 1);
-  }, []);
-
-  return { policies, setPolicies, loading, error, reload };
-}
 
 const policySummaryEndpoint = `${API_ENDPOINTS.policies.root}?summary=true`;
 
@@ -149,7 +113,7 @@ function useMerchantPolicySummaries() {
     setAttempt((value) => value + 1);
   }, []);
 
-  return { policies, loading, error, reload };
+  return { policies, setPolicies, loading, error, reload };
 }
 
 // ── Sidebar nav items ─────────────────────────────────────────
@@ -477,10 +441,13 @@ function Overview({
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-gray-900 truncate">
-                        {p.typeName}
+                        {p.websiteName || p.domain || "-"}
                       </p>
                       <p className="text-xs text-gray-600 flex items-center gap-1 mt-0.5 truncate">
-                        <Globe className="w-4 h-4 shrink-0" /> {p.domain}
+                        <span className="truncate">{p.typeName}</span>
+                        <span aria-hidden="true">·</span>
+                        <Globe className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{p.domain}</span>
                         <span aria-hidden="true">·</span>
                         {langDisplay[p.language] || p.language}
                       </p>
@@ -720,13 +687,14 @@ function PolicyDownloadsDialog({
 
 function PoliciesList() {
   const { policies, setPolicies, loading, error, reload } =
-    useMerchantPolicies();
+    useMerchantPolicySummaries();
   const [consentPolicyIds, setConsentPolicyIds] = useState<Set<string>>(() => new Set());
   const [copied, setCopied] = useState<string | null>(null);
   const [downloadPolicy, setDownloadPolicy] = useState<SavedPolicy | null>(
     null,
   );
-  const [pendingDelete, setPendingDelete] = useState<SavedPolicy | null>(null);
+  const [downloadLoadingId, setDownloadLoadingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PolicySummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [query, setQuery] = useState("");
@@ -774,10 +742,10 @@ function PoliciesList() {
     };
   }, []);
 
-  const publicPolicyUrl = (policy: SavedPolicy) =>
+  const publicPolicyUrl = (policy: PolicySummary) =>
     `${window.location.origin}/p/${encodeURIComponent(policy.slug)}`;
 
-  const handleCopy = (p: SavedPolicy) => {
+  const handleCopy = (p: PolicySummary) => {
     const url = publicPolicyUrl(p);
     navigator.clipboard.writeText(url).catch(() => {
       const ta = document.createElement("textarea");
@@ -791,9 +759,22 @@ function PoliciesList() {
     setTimeout(() => setCopied(null), 2000);
   };
 
-  const handleDelete = (policy: SavedPolicy) => {
+  const handleDelete = (policy: PolicySummary) => {
     setDeleteError("");
     setPendingDelete(policy);
+  };
+
+  const openDownloads = async (policy: PolicySummary) => {
+    if (downloadLoadingId) return;
+    setDownloadLoadingId(policy.id);
+    setDeleteError("");
+    const response = await api.policies.get(policy.id);
+    setDownloadLoadingId(null);
+    if (!response.success || !response.data) {
+      setDeleteError(response.error?.message || "ไม่สามารถโหลดไฟล์นโยบายได้");
+      return;
+    }
+    setDownloadPolicy(response.data);
   };
 
   const confirmDelete = async () => {
@@ -932,8 +913,9 @@ function PoliciesList() {
           <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
             {/* Table header */}
             <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-3 bg-gray-50 border-b border-gray-100 text-xs font-semibold uppercase tracking-wider text-gray-400">
-              <div className="col-span-3">ชื่อนโยบาย</div>
-              <div className="col-span-2">โดเมน</div>
+              <div className="col-span-2">ชื่อเว็บไซต์ / ชื่อแอป</div>
+              <div className="col-span-2">ประเภทนโยบาย</div>
+              <div className="col-span-1">โดเมน</div>
               <div className="col-span-1">ภาษา</div>
               <div className="col-span-2">สถานะ</div>
               <div className="col-span-2">อัปเดตล่าสุด</div>
@@ -965,29 +947,38 @@ function PoliciesList() {
                   key={p.id}
                   className={`grid grid-cols-2 md:grid-cols-12 gap-3 px-4 py-3.5 items-center ${i < pagePolicies.length - 1 ? "border-b border-gray-50" : ""} hover:bg-gray-50 transition-colors`}
                 >
-                  {/* Name */}
-                  <div className="col-span-2 md:col-span-3 flex items-center gap-3">
+                  {/* Website / app name */}
+                  <div className="col-span-2 md:col-span-2 flex items-center gap-3">
                     <FileText
                       className="w-4 h-4 shrink-0"
                       style={{ color: "#087a5b" }}
                     />
-                    <div>
+                    <div className="min-w-0">
                       <Link
                         to={`/dashboard/policies/${p.id}`}
-                        className="text-sm font-semibold text-gray-900 hover:underline"
+                        title={p.websiteName}
+                        className="block truncate text-sm font-bold text-gray-900 hover:underline"
                         style={{ textDecorationColor: "var(--green)" }}
                       >
-                        {p.typeName}
+                        {p.websiteName || p.domain || "-"}
                       </Link>
                       <div className="text-xs text-gray-400 md:hidden">
-                        {p.domain}
+                        {p.typeName} · {p.domain}
                       </div>
                     </div>
                   </div>
 
+                  {/* Policy type */}
+                  <div className="hidden min-w-0 md:block md:col-span-2 text-xs font-medium text-gray-700">
+                    <span className="block truncate" title={p.typeName}>
+                      {p.typeName}
+                    </span>
+                  </div>
+
                   {/* Domain */}
-                  <div className="hidden md:flex md:col-span-2 items-center gap-1 text-xs text-gray-500">
-                    <Globe className="w-3 h-3 shrink-0" /> {p.domain}
+                  <div className="hidden min-w-0 md:flex md:col-span-1 items-center gap-1 text-xs text-gray-500">
+                    <Globe className="w-3 h-3 shrink-0" />
+                    <span className="truncate" title={p.domain}>{p.domain}</span>
                   </div>
 
                   {/* Lang */}
@@ -996,7 +987,7 @@ function PoliciesList() {
                   </div>
 
                   {/* Status */}
-                  <div className="md:col-span-2">
+                  <div className="min-w-0 md:col-span-2">
                     <StatusBadge status={p.status} />
                   </div>
 
@@ -1040,10 +1031,14 @@ function PoliciesList() {
                         ) : null}
                         <button
                           title="ดาวน์โหลดไฟล์นโยบาย"
-                          onClick={() => setDownloadPolicy(p)}
+                          onClick={() => void openDownloads(p)}
+                          disabled={downloadLoadingId !== null}
                           className="flex h-7 items-center gap-1.5 rounded border border-gray-200 px-2 text-xs font-medium text-gray-600 hover:border-emerald-600 hover:text-emerald-700"
                         >
-                          <Download className="h-4 w-4" /> Files
+                          {downloadLoadingId === p.id
+                            ? <Loader className="h-4 w-4 animate-spin" />
+                            : <Download className="h-4 w-4" />}
+                          ไฟล์
                         </button>
                         {consentPolicyIds.has(p.id) ? (
                           <a
@@ -1169,7 +1164,7 @@ type MerchantActivityRow = {
   policyId: string;
   policyName: string;
   policySlug: string;
-  type: MerchantActivityType;
+  type: MerchantActivityType | string;
   relatedType: string;
   relatedField: string | null;
   description: string;
@@ -1186,7 +1181,7 @@ type MerchantActivitySnapshot = {
 
 const MERCHANT_ACTIVITY_CACHE_TTL_MS = 10 * 60 * 1000;
 const merchantActivityCacheKey = (email?: string) =>
-  `flowpdpa:merchant-activity:v1:${email || "anonymous"}`;
+  `flowpdpa:merchant-activity:v3:${email || "anonymous"}`;
 
 const readMerchantActivitySnapshot = (email?: string): MerchantActivitySnapshot | null => {
   try {
@@ -1218,13 +1213,97 @@ const writeMerchantActivitySnapshot = (
   }
 };
 
-const merchantActivityLabel: Record<MerchantActivityType, string> = {
+const merchantActivityRequests = new Map<
+  string,
+  Promise<MerchantActivitySnapshot>
+>();
+
+const loadMerchantActivitySnapshot = (
+  email?: string,
+): Promise<MerchantActivitySnapshot> => {
+  const key = email || "anonymous";
+  const cached = readMerchantActivitySnapshot(email);
+  // A just-prefetched snapshot is fresh enough for navigation. Mutations clear
+  // the API cache, while later visits still refresh this snapshot below.
+  if (cached && Date.now() - cached.savedAt < 30_000) {
+    return Promise.resolve(cached);
+  }
+  const pending = merchantActivityRequests.get(key);
+  if (pending) return pending;
+
+  const request = Promise.all([
+    api.policies.listAllActivityLogs(),
+    api.consents.listActivityLogs(),
+    api.consents.listRecords({ page: 1, limit: 1 }),
+  ])
+    .then(([policyResponse, consentResponse, recordsResponse]) => {
+      if (!policyResponse.success || !policyResponse.data) {
+        throw new Error(
+          policyResponse.error?.message || "ไม่สามารถโหลดบันทึกกิจกรรมได้",
+        );
+      }
+      const policyRows: MerchantActivityRow[] = policyResponse.data.map((log) => ({
+        ...log,
+        type: normalizeMerchantActivityType(log.type),
+        policyEvidence: log,
+      }));
+      const consentRows: MerchantActivityRow[] =
+        consentResponse.success && consentResponse.data
+          ? consentResponse.data.map((log) => ({
+              id: log.id,
+              policyId: log.policyId,
+              policyName: log.policyName,
+              policySlug: log.policySlug,
+              type: log.type,
+              relatedType: "consent",
+              relatedField: log.subjectEmail || null,
+              description: log.description,
+              createdAt: log.createdAt,
+              consent: log,
+            }))
+          : [];
+      const snapshot: MerchantActivitySnapshot = {
+        savedAt: Date.now(),
+        logs: [...policyRows, ...consentRows].toSorted(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        ),
+        usage:
+          recordsResponse.success && recordsResponse.data
+            ? recordsResponse.data.usage
+            : cached?.usage ?? null,
+      };
+      writeMerchantActivitySnapshot(email, snapshot.logs, snapshot.usage);
+      return snapshot;
+    })
+    .finally(() => merchantActivityRequests.delete(key));
+
+  merchantActivityRequests.set(key, request);
+  return request;
+};
+
+const merchantActivityTypeAliases: Record<string, MerchantActivityType> = {
+  "document.acknowledged": "document_acknowledged",
+  "document.acknowledgement_dismissed": "document_acknowledgement_dismissed",
+  "document.submitted_to_legal": "merchant_submitted_to_legal",
+  "document.submitted_to_admin": "legal_submitted_to_admin",
+  "document.returned_by_admin": "admin_changes_requested",
+  "document.approved": "admin_approved",
+  "document.change_requested": "merchant_change_requested",
+  "document.updated_by_legal": "legal_document_updated",
+};
+
+function normalizeMerchantActivityType(type: string): MerchantActivityType | string {
+  return merchantActivityTypeAliases[type] || type;
+}
+
+const merchantActivityLabel: Record<string, string> = {
   document_acknowledged: "รับทราบเอกสารแล้ว",
   document_acknowledgement_dismissed: "ปิดข้อความโดยไม่รับทราบ",
-  merchant_submitted_to_legal: "ส่งเอกสารให้ Legal",
-  legal_submitted_to_admin: "Legal ส่งให้ Admin ตรวจซ้ำ",
-  admin_changes_requested: "Admin ส่งกลับ Legal",
-  admin_approved: "Admin อนุมัติเอกสาร",
+  merchant_submitted_to_legal: "ส่งเอกสารให้ฝ่ายกฎหมาย",
+  legal_submitted_to_admin: "ฝ่ายกฎหมายส่งให้ผู้ดูแลระบบตรวจซ้ำ",
+  admin_changes_requested: "ผู้ดูแลระบบส่งกลับให้ฝ่ายกฎหมายแก้ไข",
+  admin_approved: "ผู้ดูแลระบบอนุมัติเอกสาร",
   customer_consent: "ลูกค้าให้ความยินยอม",
   merchant_change_requested: "คำขอแก้ไขจากผู้ประกอบการ",
   legal_document_updated: "ฝ่ายกฎหมายแก้ไขเอกสาร",
@@ -1233,13 +1312,13 @@ const merchantActivityLabel: Record<MerchantActivityType, string> = {
   consent_withdrawn: "ถอนความยินยอม",
 };
 
-const activityDescriptionThai: Record<MerchantActivityType, string> = {
+const activityDescriptionThai: Record<string, string> = {
   document_acknowledged: "ลูกค้ากดยืนยันว่าได้อ่านและรับทราบเอกสารสาธารณะแล้ว",
   document_acknowledgement_dismissed: "ลูกค้าปิดข้อความหรือเลือกอ่านต่อโดยไม่กดรับทราบ",
   merchant_submitted_to_legal: "ลูกค้าส่งเอกสารให้ฝ่ายกฎหมายตรวจสอบ",
-  legal_submitted_to_admin: "ฝ่ายกฎหมายแก้ไขเอกสารและส่งให้ Admin ตรวจซ้ำ",
-  admin_changes_requested: "Admin ส่งเอกสารกลับให้ฝ่ายกฎหมายแก้ไขพร้อมเหตุผล",
-  admin_approved: "Admin อนุมัติฉบับสุดท้ายและส่งเอกสารให้ลูกค้าแล้ว",
+  legal_submitted_to_admin: "ฝ่ายกฎหมายแก้ไขเอกสารและส่งให้ผู้ดูแลระบบตรวจซ้ำ",
+  admin_changes_requested: "ผู้ดูแลระบบส่งเอกสารกลับให้ฝ่ายกฎหมายแก้ไขพร้อมเหตุผล",
+  admin_approved: "ผู้ดูแลระบบอนุมัติฉบับสุดท้ายและส่งเอกสารให้ลูกค้าแล้ว",
   customer_consent: "ลูกค้าได้บันทึกการให้ความยินยอมในระบบเดิม",
   merchant_change_requested: "ผู้ประกอบการส่งคำขอให้ฝ่ายกฎหมายแก้ไขเอกสาร",
   legal_document_updated: "ฝ่ายกฎหมายแก้ไขเอกสารตามคำขอเรียบร้อยแล้ว",
@@ -1255,12 +1334,14 @@ const dismissalDescription: Record<string, string> = {
     "ลูกค้าเลือกอ่านต่อโดยไม่กดรับทราบเอกสาร",
 };
 
-function getMerchantActivityLabel(type: MerchantActivityType): string {
-  return merchantActivityLabel[type] || type || "กิจกรรม";
+function getMerchantActivityLabel(type: string): string {
+  const normalizedType = normalizeMerchantActivityType(type);
+  return merchantActivityLabel[normalizedType] || "กิจกรรมเอกสาร";
 }
 
 function getMerchantActivityDescription(log: MerchantActivityRow): string {
-  if (log.type === "document_acknowledgement_dismissed") {
+  const normalizedType = normalizeMerchantActivityType(log.type);
+  if (normalizedType === "document_acknowledgement_dismissed") {
     const reason = String(
       log.policyEvidence?.metadata?.dismissalReason || "",
     );
@@ -1270,7 +1351,48 @@ function getMerchantActivityDescription(log: MerchantActivityRow): string {
     );
   }
 
-  return activityDescriptionThai[log.type] || log.description || "-";
+  return activityDescriptionThai[normalizedType] || translateActivityDescription(log.description);
+}
+
+const activityDescriptionTranslations: Record<string, string> = {
+  "Customer dismissed the document acknowledgement prompt without acknowledging.":
+    "ลูกค้าปิดข้อความแจ้งเตือนโดยไม่ได้กดยืนยันการรับทราบเอกสาร",
+  "Customer acknowledged reviewing the public document.":
+    "ลูกค้ายืนยันว่าได้อ่านและรับทราบเอกสารสาธารณะแล้ว",
+  "Admin approved Legal's revision and released the final document to the merchant.":
+    "ผู้ดูแลระบบอนุมัติฉบับแก้ไขจากฝ่ายกฎหมายและส่งเอกสารฉบับสมบูรณ์ให้ลูกค้าแล้ว",
+  "Legal completed the revision and submitted it to Admin for final review.":
+    "ฝ่ายกฎหมายแก้ไขเอกสารเสร็จและส่งให้ผู้ดูแลระบบตรวจสอบขั้นสุดท้าย",
+  "Legal completed a requested revision and submitted it to Admin for final review.":
+    "ฝ่ายกฎหมายดำเนินการแก้ไขตามคำขอและส่งให้ผู้ดูแลระบบตรวจสอบขั้นสุดท้าย",
+  "Admin returned Legal's revision with required changes.":
+    "ผู้ดูแลระบบส่งเอกสารกลับให้ฝ่ายกฎหมายแก้ไขเพิ่มเติม",
+  "Merchant submitted the policy to Legal for review.":
+    "ผู้ประกอบการส่งนโยบายให้ฝ่ายกฎหมายตรวจสอบ",
+};
+
+function translateActivityDescription(description: string): string {
+  return activityDescriptionTranslations[description] || "บันทึกการดำเนินการเกี่ยวกับเอกสาร";
+}
+
+function translatePolicyName(name: string): string {
+  return name
+    .replace(/Privacy \+ Cookies Policy/gi, "นโยบายความเป็นส่วนตัวและคุกกี้")
+    .replace(/Privacy Policy/gi, "นโยบายความเป็นส่วนตัว");
+}
+
+const relatedActivityLabels: Record<string, string> = {
+  document: "เอกสารสาธารณะ",
+  policy: "นโยบาย",
+  consent: "ความยินยอม",
+  legal_review: "การตรวจสอบโดยฝ่ายกฎหมาย",
+  change_request: "คำขอแก้ไข",
+};
+
+function getRelatedActivityLabel(log: MerchantActivityRow): string {
+  return relatedActivityLabels[log.relatedField || ""]
+    || relatedActivityLabels[log.relatedType]
+    || "เอกสารนโยบาย";
 }
 
 function PolicyEvidenceDialog({
@@ -1286,12 +1408,12 @@ function PolicyEvidenceDialog({
     ["รหัสเหตุการณ์", log.id],
     ["วันที่และเวลา", new Date(log.createdAt).toLocaleString("th-TH")],
     ["รหัสนโยบาย", String(metadata.policyId || log.policyId)],
-    ["Slug", String(metadata.policySlug || "-")],
+    ["รหัสอ้างอิงนโยบาย", String(metadata.policySlug || "-")],
     ["เวอร์ชันนโยบาย", String(metadata.policyVersion || "-")],
     ["เวอร์ชันเทมเพลต", String(metadata.templateVersion || "-")],
     ["ภาษาเอกสาร", String(metadata.contentLanguage || "-")],
-    ["Acknowledgement version", String(metadata.acknowledgementVersion || "-")],
-    ["IP Address", String(metadata.ipAddress || "-")],
+    ["รุ่นของการรับทราบ", String(metadata.acknowledgementVersion || "-")],
+    ["หมายเลขไอพี", String(metadata.ipAddress || "-")],
     ["ภาษาของเบราว์เซอร์", String(metadata.acceptLanguage || "-")],
   ];
   return (
@@ -1334,7 +1456,7 @@ function PolicyEvidenceDialog({
             ))}
           </dl>
           <div>
-            <p className="text-xs text-gray-400">Browser / User Agent</p>
+            <p className="text-xs text-gray-400">ข้อมูลเบราว์เซอร์และอุปกรณ์</p>
             <p className="mt-1 break-all text-xs text-gray-700">
               {String(metadata.userAgent || "-")}
             </p>
@@ -1346,7 +1468,7 @@ function PolicyEvidenceDialog({
             </p>
           </div>
           <div>
-            <h3 className="mb-2 text-sm font-bold">Snapshot หลักฐานทั้งหมด</h3>
+            <h3 className="mb-2 text-sm font-bold">สำเนาหลักฐานทั้งหมด</h3>
             <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-900 p-4 text-xs text-slate-100">
               {JSON.stringify(metadata, null, 2)}
             </pre>
@@ -1426,15 +1548,15 @@ function ConsentEvidenceDialog({
             <div>
               <dt className="text-xs text-gray-400">แบบฟอร์ม / เวอร์ชัน</dt>
               <dd className="mt-1 text-gray-800">
-                {log.formName} · v{log.formVersion}
+                {log.formName} · รุ่น {log.formVersion}
               </dd>
             </div>
             <div>
               <dt className="text-xs text-gray-400">นโยบาย</dt>
-              <dd className="mt-1 text-gray-800">{log.policyName}</dd>
+              <dd className="mt-1 text-gray-800">{translatePolicyName(log.policyName)}</dd>
             </div>
             <div>
-              <dt className="text-xs text-gray-400">รหัส Consent</dt>
+              <dt className="text-xs text-gray-400">รหัสความยินยอม</dt>
               <dd className="mt-1 break-all text-gray-800">{log.recordId}</dd>
             </div>
             <div>
@@ -1516,103 +1638,35 @@ function ActivityLogsView() {
   const [selectedPolicyEvidence, setSelectedPolicyEvidence] =
     useState<PolicyActivityLog | null>(null);
   const [page, setPage] = useState(1);
-  const [exportingConsent, setExportingConsent] = useState<"csv" | "pdf" | null>(null);
   const [consentUsage, setConsentUsage] = useState<ConsentUsage | null>(
     () => initialSnapshot?.usage ?? null,
   );
   const pageSize = 10;
 
-  const exportConsentLogs = async (format: "csv" | "pdf") => {
-    if (exportingConsent || consentUsage?.plan !== "business") return;
-    setExportingConsent(format);
-    setError("");
-    const response = await api.consents.exportRecords(format);
-    setExportingConsent(null);
-    if (!response.success || !response.data) {
-      setError(response.error?.message || "ไม่สามารถส่งออก Consent Log ได้");
-      return;
-    }
-    const url = URL.createObjectURL(response.data.blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = response.data.filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
-  };
-
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      api.policies.list(),
-      api.consents.listActivityLogs(),
-      api.consents.listRecords({ page: 1, limit: 1 }),
-    ]).then(async ([policiesResponse, consentResponse, recordsResponse]) => {
-      if (!policiesResponse.success || !policiesResponse.data) {
-        if (active) {
-          setError(
-            policiesResponse.error?.message || "ไม่สามารถโหลดบันทึกกิจกรรมได้",
-          );
-          setLoading(false);
-        }
-        return;
-      }
-      const responses = await Promise.all(
-        policiesResponse.data.map(async (policy) => ({
-          policy,
-          response: await api.policies.listActivityLogs(policy.id),
-        })),
-      );
-      if (!active) return;
-      const policyRows: MerchantActivityRow[] = responses.flatMap(
-        ({ policy, response }) =>
-          response.success && response.data
-            ? response.data.map((log) => ({
-                ...log,
-                policyName: policy.typeName,
-                policySlug: policy.slug,
-                policyEvidence: log,
-              }))
-            : [],
-      );
-      const consentRows: MerchantActivityRow[] =
-        consentResponse.success && consentResponse.data
-          ? consentResponse.data.map((log) => ({
-              id: log.id,
-              policyId: log.policyId,
-              policyName: log.policyName,
-              policySlug: log.policySlug,
-              type: log.type,
-              relatedType: "consent",
-              relatedField: log.subjectEmail || null,
-              description: log.description,
-              createdAt: log.createdAt,
-              consent: log,
-            }))
-          : [];
-      const nextUsage = recordsResponse.success && recordsResponse.data
-        ? recordsResponse.data.usage
-        : initialSnapshot?.usage ?? null;
-      const nextLogs = [...policyRows, ...consentRows].toSorted(
-          (a, b) =>
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      );
-      setConsentUsage(nextUsage);
-      setLogs(nextLogs);
-      writeMerchantActivitySnapshot(user?.email, nextLogs, nextUsage);
-      setError(
-        responses.find((item) => !item.response.success)?.response.error
-          ?.message ||
-          consentResponse.error?.message ||
-          "",
-      );
-      setLoading(false);
-    });
+    void loadMerchantActivitySnapshot(user?.email)
+      .then((snapshot) => {
+        if (!active) return;
+        setConsentUsage(snapshot.usage);
+        setLogs(snapshot.logs);
+        setError("");
+      })
+      .catch((requestError: unknown) => {
+        if (!active) return;
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "ไม่สามารถโหลดบันทึกกิจกรรมได้",
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [user?.email]);
 
   const policies = useMemo(
     () =>
@@ -1629,7 +1683,7 @@ function ActivityLogsView() {
   const visibleLogs = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     return logs.filter((log) => {
-      if (type !== "all" && log.type !== type) return false;
+      if (type !== "all" && normalizeMerchantActivityType(log.type) !== type) return false;
       if (policyId !== "all" && log.policyId !== policyId) return false;
       const createdDate = log.createdAt.slice(0, 10);
       if (dateFrom && createdDate < dateFrom) return false;
@@ -1641,7 +1695,7 @@ function ActivityLogsView() {
         log.policySlug,
         log.relatedField,
         log.description,
-        merchantActivityLabel[log.type],
+        getMerchantActivityLabel(log.type),
         log.consent?.subjectName,
         log.consent?.subjectEmail,
         log.consent?.subjectReference,
@@ -1683,25 +1737,22 @@ function ActivityLogsView() {
             ติดตามการรับทราบ ความยินยอม และขั้นตอนการจัดการเอกสารของนโยบายทั้งหมด
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {(["csv", "pdf"] as const).map((format) => (
-            <button
-              key={format}
-              type="button"
-              disabled={consentUsage?.plan !== "business" || exportingConsent !== null}
-              title={consentUsage?.plan === "business" ? undefined : "Export ใช้ได้เฉพาะแพ็กเกจ BUSINESS ที่ยังใช้งานอยู่"}
-              onClick={() => void exportConsentLogs(format)}
-              className="flex h-9 items-center gap-2 border border-emerald-700 bg-white px-4 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Download className="h-4 w-4" />
-              {exportingConsent === format
-                ? "กำลังสร้าง..."
-                : consentUsage?.plan === "business"
-                  ? `ส่งออกความยินยอม ${format.toUpperCase()}`
-                  : `${format.toUpperCase()} · BUSINESS`}
-            </button>
-          ))}
-        </div>
+        <ExportRowsMenu
+          filename="บันทึกกิจกรรม"
+          label="ส่งออกกิจกรรม"
+          total={visibleLogs.length}
+          disabled={consentUsage?.plan !== "business"}
+          title={consentUsage?.plan === "business" ? undefined : "การส่งออกใช้ได้เฉพาะแพ็กเกจธุรกิจที่ยังใช้งานอยู่"}
+          loadRows={async (count) => visibleLogs.slice(0, count === "all" ? visibleLogs.length : count)}
+          columns={[
+            { header: "ประเภท", value: (row) => getMerchantActivityLabel(row.type) },
+            { header: "นโยบาย", value: (row) => translatePolicyName(row.policyName) },
+            { header: "รหัสอ้างอิงนโยบาย", value: (row) => row.policySlug },
+            { header: "ข้อมูลที่เกี่ยวข้อง", value: (row) => getRelatedActivityLabel(row) },
+            { header: "รายละเอียด", value: (row) => getMerchantActivityDescription(row) },
+            { header: "วันที่บันทึก", value: (row) => new Date(row.createdAt).toLocaleString("th-TH") },
+          ]}
+        />
       </div>
       {consentUsage ? (
         <div className={`mb-4 border px-4 py-3 ${consentUsage.reached ? "border-amber-300 bg-amber-50" : "border-emerald-200 bg-emerald-50/60"}`}>
@@ -1710,8 +1761,8 @@ function ActivityLogsView() {
               <div className="flex items-center justify-between gap-3 text-xs font-bold">
                 <span className={consentUsage.reached ? "text-amber-900" : "text-emerald-900"}>
                   {consentUsage.reached
-                    ? `Consent Log ถึงขีดจำกัด ${consentUsage.limit} รายการแล้ว`
-                    : `Consent Log ${consentUsage.total}/${consentUsage.limit} รายการ`}
+                    ? `บันทึกความยินยอมถึงขีดจำกัด ${consentUsage.limit} รายการแล้ว`
+                    : `บันทึกความยินยอม ${consentUsage.total}/${consentUsage.limit} รายการ`}
                 </span>
                 <span>{Math.min(consentUsage.total, consentUsage.limit)}/{consentUsage.limit}</span>
               </div>
@@ -1723,7 +1774,7 @@ function ActivityLogsView() {
               </div>
               <p className={`mt-2 text-xs ${consentUsage.reached ? "text-amber-800" : "text-emerald-800"}`}>
                 {consentUsage.locked > 0
-                  ? `${consentUsage.locked} รายการถูกเก็บไว้แต่ล็อกการดูและ Export`
+                  ? `${consentUsage.locked} รายการถูกเก็บไว้แต่ล็อกการดูและการส่งออก`
                   : `เหลืออีก ${Math.max(0, consentUsage.limit - consentUsage.total)} รายการ`}
               </p>
             </div>
@@ -1784,7 +1835,7 @@ function ActivityLogsView() {
         >
           <option value="all">นโยบายทั้งหมด</option>
           {policies.map((policy) => (
-            <option key={policy.id} value={policy.id}>{policy.name}</option>
+            <option key={policy.id} value={policy.id}>{translatePolicyName(policy.name)}</option>
           ))}
         </select>
         <select
@@ -1796,13 +1847,14 @@ function ActivityLogsView() {
           className="h-9 border border-gray-300 bg-white px-3 text-sm"
           aria-label="ลำดับการเรียงกิจกรรม"
         >
-          <option value="desc">ใหม่สุดก่อน (DESC)</option>
-          <option value="asc">เก่าสุดก่อน (ASC)</option>
+          <option value="desc">ใหม่สุดก่อน</option>
+          <option value="asc">เก่าสุดก่อน</option>
         </select>
         <label className="flex items-center gap-2 text-xs text-gray-500">
           จาก
           <input
             type="date"
+            lang="th"
             value={dateFrom}
             onChange={(event) => {
               setDateFrom(event.target.value);
@@ -1815,6 +1867,7 @@ function ActivityLogsView() {
           ถึง
           <input
             type="date"
+            lang="th"
             value={dateTo}
             onChange={(event) => {
               setDateTo(event.target.value);
@@ -1878,19 +1931,14 @@ function ActivityLogsView() {
                           to={`/dashboard/policies/${log.policyId}`}
                           className="font-semibold text-gray-800 hover:underline"
                         >
-                          {log.policyName}
+                          {translatePolicyName(log.policyName)}
                         </Link>
                         <p className="mt-1 text-[10px] text-gray-400">
                           {log.policySlug}
                         </p>
                       </td>
                       <td className="px-4 py-3 text-gray-600">
-                        {log.relatedField === "document"
-                          ? "เอกสารสาธารณะ"
-                          : log.relatedField ||
-                            (log.relatedType === "policy"
-                              ? "นโยบาย"
-                              : log.relatedType)}
+                        {getRelatedActivityLabel(log)}
                       </td>
                       <td className="min-w-64 px-4 py-3 text-gray-600">
                         {getMerchantActivityDescription(log)}
@@ -3078,33 +3126,6 @@ export default function Dashboard() {
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
-  const [visitedViews, setVisitedViews] = useState<Set<string>>(
-    () => new Set([activeView]),
-  );
-
-  useEffect(() => {
-    setVisitedViews((current) => {
-      if (current.has(activeView)) return current;
-      const next = new Set(current);
-      next.add(activeView);
-      return next;
-    });
-  }, [activeView]);
-
-  useEffect(() => {
-    const prefetch = () => {
-      void Promise.all([
-        api.billing.history(),
-        api.consents.listForms(),
-        api.consents.listRecords({ page: 1, limit: 10 }),
-        api.consents.listActivityLogs(),
-        api.templates.list(),
-      ]);
-    };
-    // Let the overview render before warming secondary views.
-    const timer = window.setTimeout(prefetch, 1500);
-    return () => window.clearTimeout(timer);
-  }, []);
 
   const user: AuthUser = sessionUser ?? {
     name: "User",
@@ -3247,36 +3268,36 @@ export default function Dashboard() {
             className="merchant-content flex-1 px-4 py-5 lg:px-5 lg:py-6"
             aria-label={currentNav?.label}
           >
-            {visitedViews.has("overview") && (
-              <section className="motion-view" hidden={activeView !== "overview"}>
+            {activeView === "overview" && (
+              <section className="motion-view">
                 <Overview setView={setActiveView} user={user} />
               </section>
             )}
-            {visitedViews.has("policies") && (
-              <section className="motion-view" hidden={activeView !== "policies"}><PoliciesList /></section>
+            {activeView === "policies" && (
+              <section className="motion-view"><PoliciesList /></section>
             )}
-            {visitedViews.has("activity") && (
-              <section className="motion-view" hidden={activeView !== "activity"}><ActivityLogsView /></section>
+            {activeView === "activity" && (
+              <section className="motion-view"><ActivityLogsView /></section>
             )}
-            {visitedViews.has("consents") && (
-              <section className="motion-view" hidden={activeView !== "consents"}>
+            {activeView === "consents" && (
+              <section className="motion-view">
                 <Suspense fallback={<div className="merchant-panel min-h-48 animate-pulse" />}>
                   <ConsentManagement />
                 </Suspense>
               </section>
             )}
-            {visitedViews.has("templates") && (
-              <section className="motion-view" hidden={activeView !== "templates"}>
+            {activeView === "templates" && (
+              <section className="motion-view">
                 <Suspense fallback={<div className="merchant-panel min-h-48 animate-pulse" />}>
                   <DocumentTemplates />
                 </Suspense>
               </section>
             )}
-            {visitedViews.has("billing") && (
-              <section className="motion-view" hidden={activeView !== "billing"}><MerchantBillingView /></section>
+            {activeView === "billing" && (
+              <section className="motion-view"><MerchantBillingView /></section>
             )}
-            {visitedViews.has("settings") && (
-              <section className="motion-view" hidden={activeView !== "settings"}><AccountSettings user={user} /></section>
+            {activeView === "settings" && (
+              <section className="motion-view"><AccountSettings user={user} /></section>
             )}
           </main>
         </div>

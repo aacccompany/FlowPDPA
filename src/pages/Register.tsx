@@ -163,7 +163,7 @@ export default function Register() {
       return;
     }
     if (formData.phone && !isValidThaiPhone(formData.phone)) {
-      setError("กรุณากรอกเบอร์โทรศัพท์ไทยให้ถูกต้อง");
+      setError("กรุณากรอกให้ถูกต้อง");
       return;
     }
     if (formData.password.length < 8) {

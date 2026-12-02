@@ -39,7 +39,7 @@ export interface PolicyQuestionnaire {
   thirdParties: string[];
   language: PolicyLanguage;
   exportFormat: string[];
-  dpoEmail: string;
+  dpoEmail?: string;
   retentionPeriod: string;
   templateVersion?: string;
   useAI?: boolean;

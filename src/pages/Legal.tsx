@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTheme, type Theme } from "@/hooks/useTheme";
 import { useVisiblePolling } from "@/hooks/useVisiblePolling";
@@ -23,7 +23,6 @@ import {
   Search,
   ShieldCheck,
   UserRound,
-  XCircle,
 } from "lucide-react";
 import { api } from "@/services/api";
 import type {
@@ -946,14 +945,12 @@ function Changes({
 
 function Editor({
   initial,
-  hasNext,
   back,
   save,
   reviewChanges,
   changeRequests,
 }: {
   initial: Submission;
-  hasNext: boolean;
   back: () => void;
   save: (
     row: Submission,
@@ -974,15 +971,13 @@ function Editor({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [decision, setDecision] = useState<"approved" | "rejected" | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmApprove, setConfirmApprove] = useState<{ goNext: boolean } | null>(null);
   const [baseline, setBaseline] = useState(initial);
   const dirty =
     draft.contentTh !== baseline.contentTh ||
     draft.contentEn !== baseline.contentEn ||
-    draft.reviewComment !== baseline.reviewComment ||
-    decision !== null;
+    draft.reviewComment !== baseline.reviewComment;
   const pendingChanges = changeRequests.filter(
     (request) => request.status === "pending_review",
   );
@@ -994,47 +989,29 @@ function Editor({
         ? { ...current, contentTh: value }
         : { ...current, contentEn: value },
     );
-  const submit = async (goNext = false, confirmed = false) => {
-    if (decision === "rejected" && !draft.reviewComment.trim()) {
-      setError("กรุณากรอกความเห็นก่อนไม่อนุมัตินโยบาย");
-      return;
-    }
-    if (decision === "approved" && !confirmed) {
+  const submit = async (
+    goNext = false,
+    confirmed = false,
+    reviewDecision: "approved" | null = null,
+  ) => {
+    if (reviewDecision === "approved" && !confirmed) {
       setConfirmApprove({ goNext });
       return;
     }
     setSaving(true);
     setError("");
-    const message = isChangeRequestReview && decision
+    const message = isChangeRequestReview && reviewDecision
       ? await reviewChanges(
           draft,
           pendingChanges,
-          decision,
-          draft.reviewComment.trim(),
+          reviewDecision,
+          "",
         )
-      : await save(draft, decision, goNext);
+      : await save(draft, reviewDecision, goNext);
     setSaving(false);
     if (message) setError(message);
-    else if (decision === null) setBaseline(draft);
+    else if (reviewDecision === null) setBaseline(draft);
   };
-  // Ctrl/Cmd+S saves, like any document editor. The handler is registered once and
-  // always calls the latest submit through a ref that is refreshed after each render.
-  const submitRef = useRef<() => void>(() => {});
-  useEffect(() => {
-    submitRef.current = () => {
-      if (!saving && isChangeRequestReview) void submit();
-    };
-  });
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        submitRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
   return (
     <>
       <ConfirmDialog
@@ -1060,7 +1037,7 @@ function Editor({
         onConfirm={() => {
           const goNext = confirmApprove?.goNext ?? false;
           setConfirmApprove(null);
-          void submit(goNext, true);
+          void submit(goNext, true, "approved");
         }}
         onCancel={() => setConfirmApprove(null)}
       />
@@ -1147,76 +1124,9 @@ function Editor({
           {isChangeRequestReview && (
           <section id="legal-decision" className="portal-panel p-5">
             <h2 className="text-base font-semibold">ผลการพิจารณา</h2>
-            {isChangeRequestReview ? (
-              <>
-                <p className="mt-1 mb-3 text-xs leading-5 text-gray-600">
-                  ตรวจสอบคำขอแก้ไขจากลูกค้า แล้วเลือกอนุมัติหรือปฏิเสธคำขอ
-                </p>
-                <div className="grid grid-cols-2 gap-2 mb-2">
-                  {[
-                    {
-                      id: "approved" as const,
-                      label: "อนุมัติคำขอ",
-                      Icon: ShieldCheck,
-                    },
-                    {
-                      id: "rejected" as const,
-                      label: "ปฏิเสธคำขอ",
-                      Icon: XCircle,
-                    },
-                  ].map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      className="portal-filter justify-center px-1"
-                      data-active={decision === id}
-                      data-tone={id === "rejected" ? "danger" : undefined}
-                      aria-pressed={decision === id}
-                      onClick={() =>
-                        setDecision((current) => (current === id ? null : id))
-                      }
-                    >
-                      <Icon className="w-4 h-4" />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <p
-                  className="mb-4 text-xs leading-5 text-gray-600"
-                  aria-live="polite"
-                >
-                  {decision === "approved"
-                    ? "ฉบับแก้ไขจะถูกส่งให้ Admin ตรวจซ้ำก่อนส่งถึงลูกค้า"
-                    : decision === "rejected"
-                      ? "ต้องกรอกความเห็นก่อนปฏิเสธคำขอ"
-                      : "ยังไม่ได้เลือกผลการพิจารณา ระบบจะบันทึกเฉพาะการแก้ไขเป็นฉบับร่าง"}
-                </p>
-                <label
-                  htmlFor="legal-review-comment"
-                  className="text-sm font-semibold text-gray-700"
-                >
-                  ความเห็นของฝ่ายกฎหมาย{" "}
-                  {decision === "rejected" && (
-                    <span className="text-red-600">*</span>
-                  )}
-                </label>
-                <textarea
-                  id="legal-review-comment"
-                  className="w-full min-h-24 mt-2 border border-gray-300 rounded-[var(--radius-control)] p-3 text-sm"
-                  value={draft.reviewComment}
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      reviewComment: event.target.value,
-                    }))
-                  }
-                  placeholder="เหตุผล ข้อสังเกตทางกฎหมาย หรือคำแนะนำถึงลูกค้า"
-                />
-              </>
-            ) : (
-              <p className="mt-1 mb-4 text-xs leading-5 text-gray-600">
-                ตรวจสอบและแก้ไขเอกสารให้เรียบร้อย จากนั้นอนุมัติเพื่อส่งให้ Admin ตรวจซ้ำ
-              </p>
-            )}
+            <p className="mt-1 mb-4 text-xs leading-5 text-gray-600">
+              ตรวจสอบและแก้ไขเอกสารให้เรียบร้อย จากนั้นอนุมัติเพื่อส่งให้ Admin ตรวจซ้ำ
+            </p>
             {error && (
               <p role="alert" className="mt-3 text-sm text-red-700">
                 {error}
@@ -1225,30 +1135,11 @@ function Editor({
             <button
               className="portal-button primary w-full mt-4"
               disabled={saving}
-              onClick={() => void submit()}
+              onClick={() => void submit(false, false, "approved")}
             >
-              {saving
-                ? "กำลังบันทึก..."
-                : isChangeRequestReview && decision === "approved"
-                  ? "อนุมัติคำขอแก้ไข"
-                  : isChangeRequestReview && decision === "rejected"
-                    ? "ปฏิเสธคำขอแก้ไข"
-                    : "บันทึกฉบับร่าง"}
+              <ShieldCheck className="w-4 h-4" />
+              {saving ? "กำลังอนุมัติ..." : "อนุมัติ"}
             </button>
-            {decision && hasNext && (
-              <button
-                className="portal-button w-full mt-2"
-                disabled={saving}
-                onClick={() => void submit(true)}
-              >
-                {decision === "approved"
-                  ? "อนุมัติคำขอและไปฉบับถัดไป"
-                  : "ปฏิเสธคำขอและไปฉบับถัดไป"}
-              </button>
-            )}
-            <p className="mt-3 text-xs text-gray-600">
-              ลัด: กด Ctrl + S เพื่อบันทึก
-            </p>
           </section>
           )}
           <section className="portal-panel p-5">
@@ -1348,7 +1239,6 @@ function Editor({
               className="portal-button primary w-full justify-center mt-4"
               disabled={saving}
               onClick={() => {
-                setDecision("approved");
                 setConfirmApprove({ goNext: false });
               }}
             >
@@ -1674,9 +1564,6 @@ export default function Legal() {
             <Editor
               key={selected.id}
               initial={selected}
-              hasNext={submissions.some(
-                (r) => r.status === "pending_review" && r.id !== selected.id,
-              )}
               back={() => setSelectedId(null)}
               save={save}
               reviewChanges={reviewChanges}

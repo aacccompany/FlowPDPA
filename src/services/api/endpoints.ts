@@ -57,6 +57,8 @@ export const API_ENDPOINTS = {
     companyAuthorityAcceptance: '/policies/company-authority-acceptance',
     personalDeclarationAcceptance: '/policies/personal-declaration-acceptance',
     byId: (policyId: string) => `/policies/${encodeURIComponent(policyId)}`,
+    refreshExports: (policyId: string) =>
+      `/policies/${encodeURIComponent(policyId)}/exports/refresh`,
     changeRequests: (policyId: string) => `/policies/${encodeURIComponent(policyId)}/change-requests`,
     changeRequest: (policyId: string, requestId: string) => `/policies/${encodeURIComponent(policyId)}/change-requests/${encodeURIComponent(requestId)}`,
     publicBySlug: (slug: string) => `/policies/public/${encodeURIComponent(slug)}`,
@@ -64,6 +66,7 @@ export const API_ENDPOINTS = {
     publicConsent: (slug: string) => `/policies/public/${encodeURIComponent(slug)}/consent`,
     publicAcknowledgement: (slug: string) => `/policies/public/${encodeURIComponent(slug)}/acknowledgement`,
     publicAcknowledgementDismissal: (slug: string) => `/policies/public/${encodeURIComponent(slug)}/acknowledgement-dismissal`,
+    allActivityLogs: '/policies/activity-logs',
     activityLogs: (policyId: string) => `/policies/${encodeURIComponent(policyId)}/activity-logs`,
   },
   legal: {

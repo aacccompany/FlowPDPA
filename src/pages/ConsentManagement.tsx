@@ -4,13 +4,13 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Download,
   Plus,
   Search,
   X,
 } from "lucide-react";
 import { api } from "@/services/api";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ExportRowsMenu, type ExportRowCount } from "@/components/admin/ExportRowsMenu";
 import { friendlyError } from "@/utils/friendlyError";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
 import type {
@@ -64,6 +64,8 @@ export default function ConsentManagement() {
   });
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  const [exportDateFrom, setExportDateFrom] = useState("");
+  const [exportDateTo, setExportDateTo] = useState("");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [creating, setCreating] = useState(false);
   const [editingForm, setEditingForm] = useState<ConsentForm | null>(null);
@@ -77,13 +79,13 @@ export default function ConsentManagement() {
   });
   const [createStep, setCreateStep] = useState<"choice" | "editor">("choice");
   const [templates, setTemplates] = useState<DocumentTemplate[]>([]);
+  const [editorOptionsLoaded, setEditorOptionsLoaded] = useState(false);
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [error, setError] = useState("");
   const [withdrawTarget, setWithdrawTarget] = useState<ConsentRecord | null>(null);
   const [withdrawing, setWithdrawing] = useState(false);
   useEscapeKey(() => setEditingRecord(null), editingRecord !== null);
   useEscapeKey(() => setCreating(false), creating);
-  const [exporting, setExporting] = useState<"csv" | "pdf" | null>(null);
   const [draft, setDraft] = useState({
     policyIds: [] as string[],
     name: "",
@@ -110,40 +112,37 @@ export default function ConsentManagement() {
       });
 
   useEffect(() => {
-    void Promise.all([
-      api.consents.listForms(),
-      api.policies.list(),
-      api.consents.listRecords({ page: 1, limit: 10 }),
-      api.templates.list(),
-    ]).then(
-      ([
-        formsResponse,
-        policiesResponse,
-        recordsResponse,
-        templatesResponse,
-      ]) => {
-        if (formsResponse.success && formsResponse.data)
-          setForms(formsResponse.data);
-        if (policiesResponse.success && policiesResponse.data)
-          setPolicies(policiesResponse.data);
-        if (recordsResponse.success && recordsResponse.data) {
-          setRecords(recordsResponse.data.records);
-          setPagination(recordsResponse.data.pagination);
-          setUsage(recordsResponse.data.usage);
-        }
-        if (templatesResponse.success && templatesResponse.data) {
-          setTemplates(templatesResponse.data);
-          const lastUsed =
-            window.localStorage.getItem("flowpdpa:last-consent-template") || "";
-          setSelectedTemplateId(
-            templatesResponse.data.some((item) => item.id === lastUsed)
-              ? lastUsed
-              : templatesResponse.data[0]?.id || "",
-          );
-        }
-      },
-    );
+    // These requests are independent. Apply each result as soon as it arrives
+    // instead of holding the whole page behind the slowest request.
+    void api.consents.listForms().then((response) => {
+      if (response.success && response.data) setForms(response.data);
+      else setError(response.error?.message || "ไม่สามารถโหลดแบบฟอร์มความยินยอมได้");
+    });
+    loadRecords(1, "", "");
   }, []);
+
+  const loadEditorOptions = async (preferredTemplateId = "") => {
+    if (editorOptionsLoaded) return;
+    const [policiesResponse, templatesResponse] = await Promise.all([
+      api.policies.list(),
+      api.templates.list(),
+    ]);
+    if (policiesResponse.success && policiesResponse.data)
+      setPolicies(policiesResponse.data);
+    if (templatesResponse.success && templatesResponse.data) {
+      setTemplates(templatesResponse.data);
+      const lastUsed =
+        preferredTemplateId ||
+        window.localStorage.getItem("flowpdpa:last-consent-template") ||
+        "";
+      setSelectedTemplateId(
+        templatesResponse.data.some((item) => item.id === lastUsed)
+          ? lastUsed
+          : templatesResponse.data[0]?.id || "",
+      );
+    }
+    setEditorOptionsLoaded(true);
+  };
 
   const create = async () => {
     setError("");
@@ -200,6 +199,7 @@ export default function ConsentManagement() {
     setCreateStep("choice");
     setCreating(true);
     setError("");
+    void loadEditorOptions();
   };
   const openEdit = (form: ConsentForm) => {
     setEditingForm(form);
@@ -213,6 +213,7 @@ export default function ConsentManagement() {
     setCreateStep("editor");
     setCreating(true);
     setError("");
+    void loadEditorOptions(form.templateId || "");
   };
   const toggleForm = async (form: ConsentForm) => {
     const response = await api.consents.updateForm(form.id, {
@@ -288,24 +289,39 @@ export default function ConsentManagement() {
     setEditingRecord(null);
   };
 
-  const exportRecords = async (format: "csv" | "pdf") => {
-    if (exporting || usage.plan !== "business") return;
-    setExporting(format);
-    setError("");
-    const response = await api.consents.exportRecords(format, { status, search });
-    setExporting(null);
-    if (!response.success || !response.data) {
-      setError(friendlyError(response.error, "ไม่สามารถส่งออก Consent Log ได้"));
-      return;
+  const loadConsentExportRows = async (count: ExportRowCount) => {
+    const rows: ConsentRecord[] = [];
+    let page = 1;
+    let total = Number.POSITIVE_INFINITY;
+    const wanted = count === "all" ? Number.POSITIVE_INFINITY : count;
+    const needsDateScan = Boolean(exportDateFrom || exportDateTo);
+    while (rows.length < total && (needsDateScan || rows.length < wanted)) {
+      const response = await api.consents.listRecords({
+        page,
+        limit: 100,
+        status,
+        search,
+      });
+      if (!response.success || !response.data) {
+        throw new Error(friendlyError(response.error, "ไม่สามารถเตรียมรายการความยินยอมได้"));
+      }
+      rows.push(...response.data.records);
+      total = response.data.pagination.total;
+      if (response.data.records.length === 0) break;
+      page += 1;
     }
-    const url = URL.createObjectURL(response.data.blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = response.data.filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+    const filtered = rows
+      .filter((row) => {
+        const createdDate = row.createdAt.slice(0, 10);
+        if (exportDateFrom && createdDate < exportDateFrom) return false;
+        if (exportDateTo && createdDate > exportDateTo) return false;
+        return true;
+      })
+      .toSorted((left, right) => {
+        const result = new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+        return sortDirection === "asc" ? result : -result;
+      });
+    return filtered.slice(0, count === "all" ? filtered.length : count);
   };
 
   return (
@@ -486,23 +502,28 @@ export default function ConsentManagement() {
         >
           ค้นหา
         </button>
-        {(["csv", "pdf"] as const).map((format) => (
-          <button
-            key={format}
-            type="button"
-            disabled={usage.plan !== "business" || exporting !== null || pagination.total === 0}
-            title={usage.plan === "business" ? undefined : "Export ใช้ได้เฉพาะแพ็กเกจ BUSINESS ที่ยังใช้งานอยู่"}
-            onClick={() => void exportRecords(format)}
-            className="flex h-9 items-center justify-center gap-2 border border-emerald-700 px-4 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Download className="h-4 w-4" />
-            {exporting === format
-              ? "กำลังสร้าง..."
-              : usage.plan === "business"
-                ? `ส่งออก ${format.toUpperCase()}`
-                : `${format.toUpperCase()} · BUSINESS`}
-          </button>
-        ))}
+        <ExportRowsMenu
+          filename="รายการความยินยอม"
+          label="ส่งออกรายการความยินยอม"
+          total={pagination.total}
+          disabled={usage.plan !== "business"}
+          title={usage.plan === "business" ? undefined : "การส่งออกใช้ได้เฉพาะแพ็กเกจธุรกิจที่ยังใช้งานอยู่"}
+          dateRange={{
+            from: exportDateFrom,
+            to: exportDateTo,
+            onFromChange: setExportDateFrom,
+            onToChange: setExportDateTo,
+          }}
+          loadRows={loadConsentExportRows}
+          columns={[
+            { header: "ชื่อเจ้าของข้อมูล", value: (row) => row.subjectName || "-" },
+            { header: "อีเมล", value: (row) => row.subjectEmail || "-" },
+            { header: "เลขอ้างอิง", value: (row) => row.subjectReference || "-" },
+            { header: "สถานะ", value: (row) => consentStatusLabel[row.status] },
+            { header: "ตัวเลือก", value: (row) => row.choices },
+            { header: "วันที่บันทึก", value: (row) => new Date(row.createdAt).toLocaleString("th-TH") },
+          ]}
+        />
       </div>
       <section className="overflow-hidden border border-gray-100 bg-white">
         <div className="overflow-x-auto">

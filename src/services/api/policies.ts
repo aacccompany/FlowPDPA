@@ -16,6 +16,11 @@ export const policiesApi = {
   listSummary: () =>
     apiRequest<PolicySummary[]>(`${API_ENDPOINTS.policies.root}?summary=true`),
   get: (id: string) => apiRequest<SavedPolicy>(API_ENDPOINTS.policies.byId(id)),
+  refreshExports: (id: string) =>
+    apiRequest<SavedPolicy>(API_ENDPOINTS.policies.refreshExports(id), {
+      method: 'POST',
+      timeout: 120000,
+    }),
   acceptTerms: (policyType: PolicyQuestionnaire['policyType']) =>
     apiRequest<{ acceptedAt: string; termsVersion: string; privacyPolicyVersion: string }>(
       API_ENDPOINTS.policies.termsAcceptance,
@@ -45,6 +50,11 @@ export const policiesApi = {
     apiRequest<PolicyChangeRequest>(API_ENDPOINTS.policies.changeRequest(policyId, requestId)),
   listActivityLogs: (policyId: string) =>
     apiRequest<PolicyActivityLog[]>(API_ENDPOINTS.policies.activityLogs(policyId)),
+  listAllActivityLogs: () =>
+    apiRequest<Array<PolicyActivityLog & { policyName: string; policySlug: string }>>(
+      API_ENDPOINTS.policies.allActivityLogs,
+      { cache: false },
+    ),
   recordPublicConsent: (slug: string) =>
     apiRequest<{ id: string; consentedAt: string }>(API_ENDPOINTS.policies.publicConsent(slug), {
       method: 'POST', body: { consentVersion: 'v1' }, authenticated: false,

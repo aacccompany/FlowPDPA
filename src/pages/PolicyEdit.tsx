@@ -31,6 +31,16 @@ const requestStatus: Record<string, { label: string; className: string }> = {
   rejected: { label: "ไม่ดำเนินการ", className: "bg-red-50 text-red-700" },
 };
 
+const normalizeMerchantDocumentStyle = (html: string) => {
+  const style = `<style data-flowpdpa-merchant-document-style>
+    body, main { color: #172033 !important; }
+    h1, h2, h3, h4, h5, h6 { color: #172033 !important; }
+  </style>`;
+  return html.includes("</head>")
+    ? html.replace("</head>", `${style}</head>`)
+    : `${style}${html}`;
+};
+
 function PolicyProgress({ policy }: { policy: SavedPolicy }) {
   const [copied, setCopied] = useState(false);
   const reviewed = policy.status !== "pending_review";
@@ -248,7 +258,7 @@ export default function PolicyEdit() {
           {html ? (
             <iframe
               title={`ตัวอย่างนโยบายภาษา${previewLanguage === "th" ? "ไทย" : "อังกฤษ"}`}
-              srcDoc={html}
+              srcDoc={normalizeMerchantDocumentStyle(html)}
               sandbox=""
               className="h-[calc(100vh-150px)] min-h-[620px] w-full border-0 bg-white"
             />

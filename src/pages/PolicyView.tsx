@@ -8,6 +8,21 @@ const API_BASE_URL = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) || "/api"
 ).replace(/\/$/, "");
 
+const normalizePublicDocumentStyle = (html: string) => {
+  const style = `<style data-flowpdpa-document-style>
+    body { color: #172033 !important; font-size: 15px !important; line-height: 1.8 !important; }
+    main { max-width: 900px !important; padding: 48px 56px 80px !important; }
+    h1, h2, h3 { color: #172033 !important; }
+    h1 { margin: 0 0 24px !important; font-size: 28px !important; line-height: 1.3 !important; }
+    h2 { margin: 32px 0 12px !important; padding-top: 0 !important; border-top: 0 !important; font-size: 20px !important; line-height: 1.4 !important; }
+    h3 { margin: 24px 0 10px !important; font-size: 17px !important; }
+    @media (max-width: 640px) { main { padding: 28px 20px 56px !important; } }
+  </style>`;
+  return html.includes("</head>")
+    ? html.replace("</head>", `${style}</head>`)
+    : `${style}${html}`;
+};
+
 export default function PolicyView() {
   const { slug } = useParams<{ slug: string }>();
   const [documentHtml, setDocumentHtml] = useState("");
@@ -46,7 +61,7 @@ export default function PolicyView() {
           throw new Error(`ไม่สามารถเรียกเอกสารได้ (${response.status})`);
         return response.text();
       })
-      .then(setDocumentHtml)
+      .then((html) => setDocumentHtml(normalizePublicDocumentStyle(html)))
       .catch((fetchError) => {
         if (
           fetchError instanceof DOMException &&

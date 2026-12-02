@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Download, Loader2, X } from "lucide-react";
+import "./ExportRowsMenu.css";
 
 export type ExportRowCount = 10 | 50 | 100 | "all";
 
@@ -14,6 +15,14 @@ interface ExportRowsMenuProps<T> {
   loadRows: (count: ExportRowCount) => Promise<T[]>;
   total?: number;
   label?: string;
+  disabled?: boolean;
+  title?: string;
+  dateRange?: {
+    from: string;
+    to: string;
+    onFromChange: (value: string) => void;
+    onToChange: (value: string) => void;
+  };
 }
 
 const OPTIONS: Array<{ value: ExportRowCount; label: string }> = [
@@ -54,12 +63,18 @@ export function ExportRowsMenu<T>({
   loadRows,
   total,
   label = "ส่งออก CSV",
+  disabled = false,
+  title,
+  dateRange,
 }: ExportRowsMenuProps<T>) {
   const [open, setOpen] = useState(false);
   const [count, setCount] = useState<ExportRowCount>(100);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
+  const invalidDateRange = Boolean(
+    dateRange?.from && dateRange?.to && dateRange.from > dateRange.to,
+  );
 
   useEffect(() => {
     const close = (event: MouseEvent) => {
@@ -84,11 +99,13 @@ export function ExportRowsMenu<T>({
   };
 
   return (
-    <div className="export-rows" ref={rootRef}>
+    <div className="export-rows relative z-20 inline-flex shrink-0" ref={rootRef}>
       <button
         type="button"
-        className="portal-button export-rows-trigger"
+        className="export-rows-trigger inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-emerald-700 bg-white px-3.5 text-xs font-bold text-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"
         onClick={() => setOpen((value) => !value)}
+        disabled={disabled}
+        title={title}
         aria-haspopup="dialog"
         aria-expanded={open}
       >
@@ -118,8 +135,50 @@ export function ExportRowsMenu<T>({
               </button>
             ))}
           </div>
+          {dateRange ? (
+            <div className="export-rows-dates">
+              <strong>ช่วงวันที่บันทึก</strong>
+              <div>
+                <label>
+                  <span>ตั้งแต่</span>
+                  <input
+                    type="date"
+                    lang="th"
+                    value={dateRange.from}
+                    max={dateRange.to || undefined}
+                    onChange={(event) => dateRange.onFromChange(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>ถึง</span>
+                  <input
+                    type="date"
+                    lang="th"
+                    value={dateRange.to}
+                    min={dateRange.from || undefined}
+                    onChange={(event) => dateRange.onToChange(event.target.value)}
+                  />
+                </label>
+              </div>
+              {dateRange.from || dateRange.to ? (
+                <button
+                  type="button"
+                  className="export-rows-clear-dates"
+                  onClick={() => {
+                    dateRange.onFromChange("");
+                    dateRange.onToChange("");
+                  }}
+                >
+                  ล้างช่วงวันที่
+                </button>
+              ) : null}
+              {invalidDateRange ? (
+                <p className="export-rows-error">วันเริ่มต้นต้องไม่อยู่หลังวันสิ้นสุด</p>
+              ) : null}
+            </div>
+          ) : null}
           {error ? <p className="export-rows-error">{error}</p> : null}
-          <button type="button" className="export-rows-submit" onClick={() => void run()} disabled={loading || total === 0}>
+          <button type="button" className="export-rows-submit" onClick={() => void run()} disabled={disabled || loading || total === 0 || invalidDateRange}>
             {loading ? <Loader2 className="animate-spin" /> : <Download />}
             {loading ? "กำลังเตรียมไฟล์..." : "ดาวน์โหลด CSV"}
           </button>
