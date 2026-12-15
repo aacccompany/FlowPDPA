@@ -93,6 +93,13 @@ interface ChangeRequest {
   legalComment?: string | null;
 }
 
+const assignmentNoteText = (note: string): string => {
+  if (note === "Automatically assigned by least pending workload") {
+    return "ระบบมอบหมายอัตโนมัติให้ผู้ตรวจสอบที่มีงานรอดำเนินการน้อยที่สุด";
+  }
+  return note;
+};
+
 const submissionFromApi = (policy: SavedPolicy): Submission => ({
   id: policy.id,
   slug: policy.slug,
@@ -475,7 +482,7 @@ function SubmissionTable({
               </p>
               {row.assignmentNote && (
                 <p className="text-xs text-gray-700 mt-1">
-                  หมายเหตุ: {row.assignmentNote}
+                  หมายเหตุ: {assignmentNoteText(row.assignmentNote)}
                 </p>
               )}
             </td>
@@ -595,7 +602,9 @@ function Dashboard({
                 <span>{pending[0].typeName}</span>
                 <Deadline row={pending[0]} />
                 {pending[0].assignmentNote && (
-                  <span>หมายเหตุ: {pending[0].assignmentNote}</span>
+                  <span>
+                    หมายเหตุ: {assignmentNoteText(pending[0].assignmentNote)}
+                  </span>
                 )}
               </p>
             </div>
@@ -1068,7 +1077,6 @@ function Editor({
         <section className="portal-panel flex-1 min-w-0">
           <div className="portal-panel-head">
             <div>
-              <p className="text-xs text-gray-500">{draft.slug}</p>
               <h1 className="text-lg font-semibold mt-1">
                 {draft.websiteName}
               </h1>
@@ -1079,7 +1087,7 @@ function Editor({
                 </span>
                 {draft.assignmentNote && (
                   <span className="text-gray-700">
-                    หมายเหตุ: {draft.assignmentNote}
+                    หมายเหตุ: {assignmentNoteText(draft.assignmentNote)}
                   </span>
                 )}
               </div>

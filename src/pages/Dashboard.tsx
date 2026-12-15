@@ -78,15 +78,9 @@ const langDisplay: Record<string, string> = {
   both: "TH + EN",
 };
 
-const policySummaryEndpoint = `${API_ENDPOINTS.policies.root}?summary=true`;
-
 function useMerchantPolicySummaries() {
-  const [policies, setPolicies] = useState<PolicySummary[]>(
-    () => peekApiCache<PolicySummary[]>(policySummaryEndpoint)?.data ?? [],
-  );
-  const [loading, setLoading] = useState(
-    () => !peekApiCache<PolicySummary[]>(policySummaryEndpoint)?.success,
-  );
+  const [policies, setPolicies] = useState<PolicySummary[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 

@@ -112,6 +112,7 @@ export const adminApi = {
   ) =>
     apiRequest<{ policies: AdminPolicy[]; pagination: AdminPagination }>(
       `${API_ENDPOINTS.admin.policies}${query(params)}`,
+      { cache: false },
     ),
   getPolicy: (id: string) =>
     apiRequest<{ policy: AdminPolicyDetail }>(API_ENDPOINTS.admin.policy(id)),
@@ -269,6 +270,7 @@ export const adminApi = {
   listAdminReviewQueue: (params: { page?: number; limit?: number } = {}) =>
     apiRequest<{ items: AdminPolicyReviewItem[]; pagination: AdminPagination }>(
       `${API_ENDPOINTS.admin.adminReviewQueue}${query(params)}`,
+      { cache: false },
     ),
   decideAdminPolicyReview: (
     policyId: string,

@@ -200,6 +200,7 @@ export const apiRequest = async <T = unknown>(
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method,
       headers,
+      cache: cache ? 'default' : 'no-store',
       body: method === 'GET' || body === undefined
         ? undefined
         : isMultipart ? body : JSON.stringify(body),

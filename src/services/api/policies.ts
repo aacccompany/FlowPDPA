@@ -12,10 +12,10 @@ import type {
 } from './policyTypes'
 
 export const policiesApi = {
-  list: () => apiRequest<SavedPolicy[]>(API_ENDPOINTS.policies.root),
+  list: () => apiRequest<SavedPolicy[]>(API_ENDPOINTS.policies.root, { cache: false }),
   listSummary: () =>
-    apiRequest<PolicySummary[]>(`${API_ENDPOINTS.policies.root}?summary=true`),
-  get: (id: string) => apiRequest<SavedPolicy>(API_ENDPOINTS.policies.byId(id)),
+    apiRequest<PolicySummary[]>(`${API_ENDPOINTS.policies.root}?summary=true`, { cache: false }),
+  get: (id: string) => apiRequest<SavedPolicy>(API_ENDPOINTS.policies.byId(id), { cache: false }),
   refreshExports: (id: string) =>
     apiRequest<SavedPolicy>(API_ENDPOINTS.policies.refreshExports(id), {
       method: 'POST',
@@ -44,7 +44,7 @@ export const policiesApi = {
     apiRequest<PolicyChangeRequest>(API_ENDPOINTS.policies.changeRequests(policyId), { method: 'POST', body: data }),
   listChangeRequests: (policyId: string, status?: ChangeRequestStatus) => {
     const query = status ? `?status=${encodeURIComponent(status)}` : ''
-    return apiRequest<PolicyChangeRequest[]>(`${API_ENDPOINTS.policies.changeRequests(policyId)}${query}`)
+    return apiRequest<PolicyChangeRequest[]>(`${API_ENDPOINTS.policies.changeRequests(policyId)}${query}`, { cache: false })
   },
   getChangeRequest: (policyId: string, requestId: string) =>
     apiRequest<PolicyChangeRequest>(API_ENDPOINTS.policies.changeRequest(policyId, requestId)),
